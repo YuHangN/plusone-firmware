@@ -11,6 +11,7 @@ protected:
     esp_timer_handle_t connect_timer_ = nullptr;
     esp_timer_handle_t config_retry_timer_ = nullptr;
     bool config_retry_ = false;  // Trying the saved networks again from config mode
+    int config_retry_skips_ = 0;  // Retries put off in a row because a phone was on the hotspot
     bool in_config_mode_ = false;
     NetworkEventCallback network_event_callback_ = nullptr;
 

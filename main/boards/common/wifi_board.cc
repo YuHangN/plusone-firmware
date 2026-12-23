@@ -30,6 +30,8 @@ static constexpr int CONNECT_TIMEOUT_SEC = 60;
 // Kept short because the config hotspot is off while trying.
 static constexpr int CONFIG_RETRY_INTERVAL_SEC = 120;
 static constexpr int CONFIG_RETRY_TIMEOUT_SEC = 30;
+// A phone that joined the config hotspot before may rejoin by itself and stay, so stop waiting for it
+static constexpr int CONFIG_RETRY_MAX_SKIPS = 5;
 
 WifiBoard::WifiBoard() {
     // Create connection timeout timer
@@ -172,6 +174,7 @@ void WifiBoard::OnWifiConnectTimeout(void* arg) {
 
     WifiManager::GetInstance().StopStation();
     board->StartWifiConfigMode();
+    ESP_LOGI(TAG, "Timer task stack left: %u", (unsigned)uxTaskGetStackHighWaterMark(nullptr));
 }
 
 void WifiBoard::OnConfigRetry(void* arg) {
@@ -181,17 +184,20 @@ void WifiBoard::OnConfigRetry(void* arg) {
         return;
     }
 
-    // Leave it alone while a phone is on the hotspot or the mic test is running
+    // Leave it alone while someone is setting it up from a phone or testing the mic
     wifi_sta_list_t phones = {};
     esp_wifi_ap_get_sta_list(&phones);
-    if (phones.num > 0 || Application::GetInstance().GetDeviceState() != kDeviceStateWifiConfiguring) {
+    bool phone_busy = phones.num > 0 && ++board->config_retry_skips_ <= CONFIG_RETRY_MAX_SKIPS;
+    if (phone_busy || Application::GetInstance().GetDeviceState() != kDeviceStateWifiConfiguring) {
         esp_timer_start_once(board->config_retry_timer_, CONFIG_RETRY_INTERVAL_SEC * 1000000ULL);
         return;
     }
 
     ESP_LOGI(TAG, "Trying the saved networks again");
     board->config_retry_ = true;
+    board->config_retry_skips_ = 0;
     wifi_manager.StopConfigAp();  // Its exit event starts the connection attempt
+    ESP_LOGI(TAG, "Timer task stack left: %u", (unsigned)uxTaskGetStackHighWaterMark(nullptr));
 }
 
 void WifiBoard::StartWifiConfigMode() {
