@@ -12,6 +12,11 @@
 | 默认服务器（OTA 地址） | 小智官方服务器 | 我们自己的服务器，**编译时从私有文件读，不进仓库** | `scripts/plusone_build.py` |
 | 分区表 | `8m.csv`：两个 3MB 程序区 + 2MB 资源区 | `8m_plusone.csv`：一个 3MB 程序区 + 5MB 资源区 | `partitions/v2/8m_plusone.csv` |
 
+### 通话上的改动
+
+- **叫醒更快**：连服务器之前就让 Wi-Fi 退出省电（官方固件接通以后才退）。省电时板子约 1 秒收一次包，
+  接通前的每个来回都要等它。连不上会切回省电。改法来自上游 `417f52d7`。
+
 ### 为什么改分区表
 
 自定义唤醒词要用中文 MultiNet7 模型（`mn7_cn`，约 2.6MB），原来的资源区只有 2MB，放不下。
@@ -82,6 +87,18 @@ python scripts/plusone_build.py
 
 > 地址只会写进 `sdkconfig` 和 `build/`，两者都在 `.gitignore` 里。**不要**手动把地址写进
 > `config.json`、`sdkconfig.defaults` 或其他会提交的文件。
+
+## 烧录前先整片备份
+
+```bash
+python -m esptool --chip esp32s3 -p /dev/cu.usbmodemXXXX read_flash 0 0x800000 backup.bin
+```
+
+备份里有 Wi-Fi 密码和服务器地址，不要放进仓库，也不要外传。刷回去（Wi-Fi 等设置一起恢复）：
+
+```bash
+python -m esptool --chip esp32s3 -p /dev/cu.usbmodemXXXX write_flash 0 backup.bin
+```
 
 ## 怎么烧录
 

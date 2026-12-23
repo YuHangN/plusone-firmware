@@ -20,6 +20,7 @@
 #define TAG "Application"
 
 
+
 Application::Application() {
     event_group_ = xEventGroupCreate();
 
@@ -710,16 +711,30 @@ void Application::HandleToggleChatEvent() {
     }
 }
 
+bool Application::OpenAudioChannel() {
+    if (protocol_->IsAudioChannelOpened()) {
+        return true;
+    }
+
+    // Leave WiFi power save before connecting: in MAX_MODEM the radio wakes up about once
+    // per second, and every round trip of the DNS/TCP/TLS/WebSocket handshake waits for it
+    auto& board = Board::GetInstance();
+    board.SetPowerSaveLevel(PowerSaveLevel::PERFORMANCE);
+    if (!protocol_->OpenAudioChannel()) {
+        board.SetPowerSaveLevel(PowerSaveLevel::LOW_POWER);
+        return false;
+    }
+    return true;
+}
+
 void Application::ContinueOpenAudioChannel(ListeningMode mode) {
     // Check state again in case it was changed during scheduling
     if (GetDeviceState() != kDeviceStateConnecting) {
         return;
     }
 
-    if (!protocol_->IsAudioChannelOpened()) {
-        if (!protocol_->OpenAudioChannel()) {
-            return;
-        }
+    if (!OpenAudioChannel()) {
+        return;
     }
 
     SetListeningMode(mode);
@@ -825,11 +840,9 @@ void Application::ContinueWakeWordInvoke(const std::string& wake_word) {
         return;
     }
 
-    if (!protocol_->IsAudioChannelOpened()) {
-        if (!protocol_->OpenAudioChannel()) {
-            audio_service_.EnableWakeWordDetection(true);
-            return;
-        }
+    if (!OpenAudioChannel()) {
+        audio_service_.EnableWakeWordDetection(true);
+        return;
     }
 
     ESP_LOGI(TAG, "Wake word detected: %s", wake_word.c_str());
