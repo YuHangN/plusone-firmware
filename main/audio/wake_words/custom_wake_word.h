@@ -59,12 +59,16 @@ private:
     TaskHandle_t wake_word_encode_task_ = nullptr;
     StaticTask_t* wake_word_encode_task_buffer_ = nullptr;
     StackType_t* wake_word_encode_task_stack_ = nullptr;
+    static constexpr size_t kReplayChunks = 50;  // 1.6 s, longer than a slowly spoken wake word
+    size_t fresh_chunks_ = 0;                    // Chunks stored since Start()
+
     std::deque<std::vector<int16_t>> wake_word_pcm_;
     std::deque<std::vector<uint8_t>> wake_word_opus_;
     std::mutex wake_word_mutex_;
     std::condition_variable wake_word_cv_;
 
     void StoreWakeWordData(const std::vector<int16_t>& data);
+    void ReplayRecentAudio();
     void ParseWakenetModelConfig();
 };
 

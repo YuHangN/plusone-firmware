@@ -9,6 +9,8 @@
 #include <esp_mn_speech_commands.h>
 #include <cJSON.h>
 
+#include <algorithm>
+
 #define TAG "CustomWakeWord"
 
 CustomWakeWord::CustomWakeWord()
@@ -133,6 +135,8 @@ void CustomWakeWord::OnWakeWordDetected(std::function<void(const std::string& wa
 }
 
 void CustomWakeWord::Start() {
+    std::lock_guard<std::mutex> lock(input_buffer_mutex_);
+    fresh_chunks_ = 0;
     running_ = true;
 }
 
@@ -164,7 +168,9 @@ void CustomWakeWord::Feed(const std::vector<int16_t>& data) {
     }
     
     int chunksize = multinet_->get_samp_chunksize(multinet_model_data_);
-    while (input_buffer_.size() >= chunksize) {
+    // One chunk (32 ms of audio, about 8 ms of work) per 10 ms feed: keeps up with the microphone and
+    // works off the audio put back by a timeout without holding up the input task
+    if (input_buffer_.size() >= chunksize) {
         std::vector<int16_t> chunk(input_buffer_.begin(), input_buffer_.begin() + chunksize);
         StoreWakeWordData(chunk);
         
@@ -193,10 +199,27 @@ void CustomWakeWord::Feed(const std::vector<int16_t>& data) {
         }
         
         if (!running_) {
-            break;
+            return;
         }
         input_buffer_.erase(input_buffer_.begin(), input_buffer_.begin() + chunksize);
+        if (mn_state == ESP_MN_STATE_TIMEOUT) {
+            ReplayRecentAudio();
+        }
     }
+}
+
+// The model forgets everything on a timeout, so a wake word spoken across it would be missed.
+// Put the last stretch of audio back in front of the queue to hear it whole.
+void CustomWakeWord::ReplayRecentAudio() {
+    size_t count = std::min({kReplayChunks, fresh_chunks_, wake_word_pcm_.size()});
+    std::vector<int16_t> replay;
+    for (auto it = wake_word_pcm_.end() - count; it != wake_word_pcm_.end(); ++it) {
+        replay.insert(replay.end(), it->begin(), it->end());
+    }
+    input_buffer_.insert(input_buffer_.begin(), replay.begin(), replay.end());
+    // These chunks are stored again when they are fed
+    wake_word_pcm_.erase(wake_word_pcm_.end() - count, wake_word_pcm_.end());
+    fresh_chunks_ -= count;
 }
 
 size_t CustomWakeWord::GetFeedSize() {
@@ -209,6 +232,7 @@ size_t CustomWakeWord::GetFeedSize() {
 void CustomWakeWord::StoreWakeWordData(const std::vector<int16_t>& data) {
     // store audio data to wake_word_pcm_
     wake_word_pcm_.push_back(data);
+    fresh_chunks_++;
     // keep about 2 seconds of data, detect duration is 30ms (sample_rate == 16000, chunksize == 512)
     while (wake_word_pcm_.size() > 2000 / 30) {
         wake_word_pcm_.pop_front();
