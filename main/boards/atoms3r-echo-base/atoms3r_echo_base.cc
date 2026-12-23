@@ -109,6 +109,7 @@ private:
     Lp5562* lp5562_ = nullptr;
     Display* display_ = nullptr;
     Button boot_button_;
+    bool press_stopped_speech_ = false;
     bool is_echo_base_connected_ = false;
 
     void InitializeI2c() {
@@ -259,14 +260,28 @@ private:
     }
 
     void InitializeButtons() {
-        boot_button_.OnClick([this]() {
+        // Stop as soon as the button goes down: a click is only reported 180 ms after release
+        boot_button_.OnPressDown([this]() {
+            auto& app = Application::GetInstance();
+            press_stopped_speech_ = app.GetDeviceState() == kDeviceStateSpeaking;
+            if (press_stopped_speech_) {
+                app.ToggleChatState();
+            }
+        });
+        auto on_click = [this]() {
+            if (press_stopped_speech_) {
+                return;
+            }
             auto& app = Application::GetInstance();
             if (app.GetDeviceState() == kDeviceStateStarting) {
                 EnterWifiConfigMode();
                 return;
             }
             app.ToggleChatState();
-        });
+        };
+        boot_button_.OnClick(on_click);
+        // Two quick presses arrive as a double click, not as clicks; without this they do nothing
+        boot_button_.OnDoubleClick(on_click);
     }
 
 public:

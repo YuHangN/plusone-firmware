@@ -20,7 +20,7 @@
 #define TAG "Application"
 
 // A second press this soon after an abort is still meant to stop the voice, not to hang up
-static constexpr int64_t kAbortDebounceUs = 500 * 1000;
+static constexpr int64_t kAbortDebounceUs = 1000 * 1000;
 
 Application::Application() {
     event_group_ = xEventGroupCreate();
