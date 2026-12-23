@@ -41,6 +41,9 @@ void Protocol::SetError(const std::string& message) {
 
 void Protocol::SendAbortSpeaking(AbortReason reason) {
     std::string message = "{\"session_id\":\"" + session_id_ + "\",\"type\":\"abort\"";
+    // Buffered audio is already dropped (see Application::AbortSpeaking), so the server
+    // may answer with tts stop at once instead of waiting for the device to play it out
+    message += ",\"cleared\":true";
     if (reason == kAbortReasonWakeWordDetected) {
         message += ",\"reason\":\"wake_word_detected\"";
     }

@@ -19,7 +19,8 @@
 
 #define TAG "Application"
 
-
+// A second press this soon after an abort is still meant to stop the voice, not to hang up
+static constexpr int64_t kAbortDebounceUs = 500 * 1000;
 
 Application::Application() {
     event_group_ = xEventGroupCreate();
@@ -497,7 +498,8 @@ void Application::InitializeProtocol() {
     });
     
     protocol_->OnIncomingAudio([this](std::unique_ptr<AudioStreamPacket> packet) {
-        if (GetDeviceState() == kDeviceStateSpeaking) {
+        // After an abort, drop whatever the server had already sent until the next tts start
+        if (GetDeviceState() == kDeviceStateSpeaking && !aborted_) {
             audio_service_.PushPacketToDecodeQueue(std::move(packet));
         }
     });
@@ -707,6 +709,10 @@ void Application::HandleToggleChatEvent() {
     } else if (state == kDeviceStateSpeaking) {
         AbortSpeaking(kAbortReasonNone);
     } else if (state == kDeviceStateListening) {
+        if (esp_timer_get_time() - last_abort_time_us_ < kAbortDebounceUs) {
+            ESP_LOGI(TAG, "Ignore repeated press after abort");
+            return;
+        }
         protocol_->CloseAudioChannel();
     }
 }
@@ -947,6 +953,9 @@ void Application::Schedule(std::function<void()>&& callback) {
 void Application::AbortSpeaking(AbortReason reason) {
     ESP_LOGI(TAG, "Abort speaking");
     aborted_ = true;
+    last_abort_time_us_ = esp_timer_get_time();
+    // Go quiet right away instead of playing out the audio already buffered
+    audio_service_.ResetDecoder();
     if (protocol_) {
         protocol_->SendAbortSpeaking(reason);
     }
