@@ -10,6 +10,7 @@
 #include <freertos/task.h>
 #include <esp_network.h>
 #include <esp_log.h>
+#include <esp_wifi.h>
 #include <utility>
 
 #include <font_awesome.h>
@@ -25,6 +26,10 @@ static const char *TAG = "WifiBoard";
 
 // Connection timeout in seconds
 static constexpr int CONNECT_TIMEOUT_SEC = 60;
+// In config mode with saved networks: how often to try them again, and for how long.
+// Kept short because the config hotspot is off while trying.
+static constexpr int CONFIG_RETRY_INTERVAL_SEC = 120;
+static constexpr int CONFIG_RETRY_TIMEOUT_SEC = 30;
 
 WifiBoard::WifiBoard() {
     // Create connection timeout timer
@@ -36,12 +41,20 @@ WifiBoard::WifiBoard() {
         .skip_unhandled_events = true
     };
     esp_timer_create(&timer_args, &connect_timer_);
+
+    timer_args.callback = OnConfigRetry;
+    timer_args.name = "wifi_config_retry";
+    esp_timer_create(&timer_args, &config_retry_timer_);
 }
 
 WifiBoard::~WifiBoard() {
     if (connect_timer_) {
         esp_timer_stop(connect_timer_);
         esp_timer_delete(connect_timer_);
+    }
+    if (config_retry_timer_) {
+        esp_timer_stop(config_retry_timer_);
+        esp_timer_delete(config_retry_timer_);
     }
 }
 
@@ -95,7 +108,8 @@ void WifiBoard::TryWifiConnect() {
     if (have_ssid) {
         // Start connection attempt with timeout
         ESP_LOGI(TAG, "Starting WiFi connection attempt");
-        esp_timer_start_once(connect_timer_, CONNECT_TIMEOUT_SEC * 1000000ULL);
+        int timeout_sec = config_retry_ ? CONFIG_RETRY_TIMEOUT_SEC : CONNECT_TIMEOUT_SEC;
+        esp_timer_start_once(connect_timer_, timeout_sec * 1000000ULL);
         WifiManager::GetInstance().StartStation();
     } else {
         // No SSID configured, enter config mode
@@ -110,6 +124,7 @@ void WifiBoard::OnNetworkEvent(NetworkEvent event, const std::string& data) {
         case NetworkEvent::Connected:
             // Stop timeout timer
             esp_timer_stop(connect_timer_);
+            config_retry_ = false;
 #ifdef CONFIG_USE_ESP_BLUFI_WIFI_PROVISIONING
             // make sure blufi resources has been released
             Blufi::GetInstance().deinit();
@@ -133,6 +148,7 @@ void WifiBoard::OnNetworkEvent(NetworkEvent event, const std::string& data) {
         case NetworkEvent::WifiConfigModeExit:
             ESP_LOGI(TAG, "WiFi config mode exited");
             in_config_mode_ = false;
+            esp_timer_stop(config_retry_timer_);
             // Try to connect with the new credentials
             TryWifiConnect();
             break;
@@ -158,23 +174,49 @@ void WifiBoard::OnWifiConnectTimeout(void* arg) {
     board->StartWifiConfigMode();
 }
 
+void WifiBoard::OnConfigRetry(void* arg) {
+    auto* board = static_cast<WifiBoard*>(arg);
+    auto& wifi_manager = WifiManager::GetInstance();
+    if (!wifi_manager.IsConfigMode()) {
+        return;
+    }
+
+    // Leave it alone while a phone is on the hotspot or the mic test is running
+    wifi_sta_list_t phones = {};
+    esp_wifi_ap_get_sta_list(&phones);
+    if (phones.num > 0 || Application::GetInstance().GetDeviceState() != kDeviceStateWifiConfiguring) {
+        esp_timer_start_once(board->config_retry_timer_, CONFIG_RETRY_INTERVAL_SEC * 1000000ULL);
+        return;
+    }
+
+    ESP_LOGI(TAG, "Trying the saved networks again");
+    board->config_retry_ = true;
+    wifi_manager.StopConfigAp();  // Its exit event starts the connection attempt
+}
+
 void WifiBoard::StartWifiConfigMode() {
     in_config_mode_ = true;
+    bool silent = config_retry_;  // Do not repeat the voice prompt after every failed retry
+    config_retry_ = false;
     // Transition to wifi configuring state
     Application::GetInstance().SetDeviceState(kDeviceStateWifiConfiguring);
 #ifdef CONFIG_USE_HOTSPOT_WIFI_PROVISIONING
     auto& wifi_manager = WifiManager::GetInstance();
 
     wifi_manager.StartConfigAp();
+    if (!SsidManager::GetInstance().GetSsidList().empty()) {
+        esp_timer_start_once(config_retry_timer_, CONFIG_RETRY_INTERVAL_SEC * 1000000ULL);
+    }
 
     // Show config prompt after a short delay
-    Application::GetInstance().Schedule([&wifi_manager]() {
+    Application::GetInstance().Schedule([&wifi_manager, silent]() {
         std::string hint = Lang::Strings::CONNECT_TO_HOTSPOT;
         hint += wifi_manager.GetApSsid();
         hint += Lang::Strings::ACCESS_VIA_BROWSER;
         hint += wifi_manager.GetApWebUrl();
 
-        Application::GetInstance().Alert(Lang::Strings::WIFI_CONFIG_MODE, hint.c_str(), "gear", Lang::Sounds::OGG_WIFICONFIG);
+        Application::GetInstance().Alert(Lang::Strings::WIFI_CONFIG_MODE, hint.c_str(), "gear",
+            silent ? std::string_view() : Lang::Sounds::OGG_WIFICONFIG);
     });
 #elif CONFIG_USE_ESP_BLUFI_WIFI_PROVISIONING
     auto &blufi = Blufi::GetInstance();

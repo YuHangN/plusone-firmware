@@ -9,6 +9,8 @@
 class WifiBoard : public Board {
 protected:
     esp_timer_handle_t connect_timer_ = nullptr;
+    esp_timer_handle_t config_retry_timer_ = nullptr;
+    bool config_retry_ = false;  // Trying the saved networks again from config mode
     bool in_config_mode_ = false;
     NetworkEventCallback network_event_callback_ = nullptr;
 
@@ -35,6 +37,11 @@ protected:
      * WiFi connection timeout callback
      */
     static void OnWifiConnectTimeout(void* arg);
+
+    /**
+     * Config mode has been open for a while: try the saved networks again
+     */
+    static void OnConfigRetry(void* arg);
 
 public:
     WifiBoard();
