@@ -56,6 +56,8 @@ void WifiBoard::StartNetwork() {
     WifiManagerConfig config;
     config.ssid_prefix = CONFIG_WIFI_CONFIG_SSID_PREFIX;
     config.language = Lang::CODE;
+    // USB powered, so keep looking: the default backs off to one scan every 5 minutes
+    config.station_scan_max_interval_seconds = 30;
     wifi_manager.Initialize(config);
 
     // Set unified event callback - forward to NetworkEvent with SSID data
